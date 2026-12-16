@@ -4,11 +4,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     stockfish \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir berserk chess
+RUN pip install --no-cache-dir berserk chess requests
 
 WORKDIR /app
 
-RUN printf 'import os, time, random, threading, http.server, socketserver, berserk, chess, chess.engine\n\
+RUN printf 'import os, time, json, random, threading, http.server, socketserver, requests, berserk, chess, chess.engine\n\
 \n\
 def web():\n\
     with socketserver.TCPServer(("", 10000), http.server.SimpleHTTPRequestHandler) as httpd:\n\
@@ -58,18 +58,34 @@ def play_game(game_id):\n\
             except Exception:\n\
                 pass\n\
 \n\
+def get_bots():\n\
+    bots = []\n\
+    try:\n\
+        with requests.get("https://lichess.org", stream=True, timeout=10) as r:\n\
+            for line in r.iter_lines():\n\
+                if line:\n\
+                    data = json.loads(line.decode("utf-8"))\n\
+                    if data.get("id") and data["id"] != my_id:\n\
+                        bots.append(data["id"])\n\
+                    if len(bots) >= 35:\n\
+                        break\n\
+    except Exception as e:\n\
+        print(f"Fetch bots error: {e}")\n\
+    return bots\n\
+\n\
 def matchmaking():\n\
+    time.sleep(10)\n\
     while True:\n\
-        time.sleep(45)\n\
         if len(active_games) == 0:\n\
-            try:\n\
-                bots = [b["id"] for b in client.bots.get_online_bots() if b["id"] != my_id]\n\
-                if bots:\n\
-                    target = random.choice(bots)\n\
+            bots = get_bots()\n\
+            if bots:\n\
+                target = random.choice(bots)\n\
+                try:\n\
                     client.challenges.create(target, rated=True, clock_limit=180, clock_increment=0, variant="standard")\n\
                     print(f"Challenged {target}")\n\
-            except Exception as e:\n\
-                print(f"Matchmaking error: {e}")\n\
+                except Exception as e:\n\
+                    print(f"Challenge error: {e}")\n\
+        time.sleep(25)\n\
 \n\
 threading.Thread(target=matchmaking, daemon=True).start()\n\
 \n\
