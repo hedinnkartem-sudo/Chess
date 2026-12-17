@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir berserk chess requests
 WORKDIR /app
 
 RUN cat << 'EOF' > bot.py
-import os, time, random, threading, http.server, socketserver, requests, berserk, chess, chess.engine
+import os, time, json, random, threading, http.server, socketserver, requests, berserk, chess, chess.engine
 
 def web():
     with socketserver.TCPServer(("", 10000), http.server.SimpleHTTPRequestHandler) as httpd:
@@ -22,6 +22,7 @@ session = berserk.TokenSession(token)
 client = berserk.Client(session=session)
 my_id = client.account.get()["id"]
 active_games = set()
+recent_opponents = []
 
 http = requests.Session()
 TB_HOST = "tablebase.lichess.ovh"
@@ -125,6 +126,53 @@ def play_game(game_id):
     finally:
         engine.quit()
         active_games.discard(game_id)
+
+def auto_matchmaker():
+    time.sleep(20)
+    time_controls = [(60, 0), (180, 0), (180, 1), (300, 0)]
+    while True:
+        try:
+            if len(active_games) == 0:
+                r = http.get(
+                    "https://lichess.org",
+                    params={"nb": 50},
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=5
+                )
+                if r.status_code == 200:
+                    bots = []
+                    for line in r.text.strip().splitlines():
+                        if not line:
+                            continue
+                        b = json.loads(line)
+                        bid = b.get("id")
+                        if bid and bid != my_id and bid not in recent_opponents:
+                            bots.append(bid)
+                    if bots:
+                        target = random.choice(bots)
+                        recent_opponents.append(target)
+                        if len(recent_opponents) > 15:
+                            recent_opponents.pop(0)
+                        limit, inc = random.choice(time_controls)
+                        ch = client.challenges.create(
+                            target,
+                            rated=True,
+                            clock_limit=limit,
+                            clock_increment=inc,
+                            variant="standard"
+                        )
+                        ch_id = ch.get("challenge", {}).get("id") or ch.get("id")
+                        time.sleep(15)
+                        if ch_id and len(active_games) == 0:
+                            try:
+                                client.challenges.cancel(ch_id)
+                            except Exception:
+                                pass
+        except Exception:
+            pass
+        time.sleep(random.randint(60, 90))
+
+threading.Thread(target=auto_matchmaker, daemon=True).start()
 
 while True:
     try:
